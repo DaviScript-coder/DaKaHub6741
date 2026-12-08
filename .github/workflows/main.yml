@@ -1,0 +1,71 @@
+name: Windows Server 2022 Xeon
+
+on:
+  workflow_dispatch:
+    inputs:
+      horas:
+        description: "Horas ligado (máx 5)"
+        default: "5"
+      exigir_xeon:
+        description: "Cancelar se a CPU não for Intel Xeon (true/false)"
+        default: "true"
+
+jobs:
+  pc:
+    runs-on: windows-2022
+    timeout-minutes: 350
+    steps:
+      - name: "1/4 - Ver sistema e CPU"
+        shell: pwsh
+        env:
+          EXIGIR: ${{ inputs.exigir_xeon }}
+        run: |
+          $cpu = Get-CimInstance Win32_Processor
+          $os = Get-CimInstance Win32_OperatingSystem
+          Write-Host "Sistema: $($os.Caption)"
+          Write-Host "CPU: $($cpu[0].Name)"
+          Write-Host "Nucleos: $($cpu[0].NumberOfCores)  Threads: $($cpu[0].NumberOfLogicalProcessors)"
+          Write-Host "RAM (GB): $([math]::Round($os.TotalVisibleMemorySize / 1MB, 1))"
+          if ($env:EXIGIR -eq 'true' -and $cpu[0].Name -notmatch 'Xeon') {
+            Write-Host "A CPU sorteada nao e Intel Xeon. Rode o workflow de novo."
+            exit 1
+          }
+
+      - name: "2/4 - Instalar AnyDesk"
+        shell: pwsh
+        run: |
+          Invoke-WebRequest "https://download.anydesk.com/AnyDesk.exe" -OutFile "$env:TEMP\AnyDesk.exe"
+          $dir = "C:\Program Files (x86)\AnyDesk"
+          Start-Process "$env:TEMP\AnyDesk.exe" -ArgumentList "--install `"$dir`" --silent --start-with-win" -Wait
+          Start-Sleep 10
+          Start-Service AnyDesk -ErrorAction SilentlyContinue
+          Start-Process "$dir\AnyDesk.exe" -WindowStyle Hidden
+          Start-Sleep 10
+
+      - name: "3/4 - Gerar senha e mostrar o codigo do AnyDesk"
+        shell: pwsh
+        run: |
+          $anydesk = "C:\Program Files (x86)\AnyDesk\AnyDesk.exe"
+          $senha = -join ((48..57) + (65..90) + (97..122) | Get-Random -Count 14 | ForEach-Object { [char]$_ })
+          $senha | & $anydesk --set-password
+
+          $id = $null
+          for ($i = 0; $i -lt 12; $i++) {
+            $out = (& $anydesk --get-id | Out-String).Trim()
+            if ($out -match '^\d+$') { $id = $out; break }
+            Start-Sleep 5
+          }
+
+          Write-Host "=============================================="
+          Write-Host "  PC PRONTO - abra o AnyDesk e digite:"
+          Write-Host "  Codigo: $id"
+          Write-Host "  Senha:  $senha"
+          Write-Host "=============================================="
+
+      - name: "4/4 - Manter o PC ligado"
+        shell: pwsh
+        env:
+          HORAS: ${{ inputs.horas }}
+        run: |
+          $fim = (Get-Date).AddHours([double]$env:HORAS)
+          while ((Get-Date) -lt $fim) { Start-Sleep 60 }
